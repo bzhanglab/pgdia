@@ -241,8 +241,8 @@ workflow PGDIA {
 
       GENERATE_VARIANT_DB(ch_vcf_for_var)
 
-      variant_fasta = GENERATE_VARIANT_DB.out.variant_db
-          .map { meta, fa -> tuple(meta, fa) }                // tuple(val(meta), var_modified_peptides.fa)
+      def variant_by_id = GENERATE_VARIANT_DB.out.variant_db
+          .map { meta, fa -> tuple(meta.id, fa) }
 
 
       // 2. StringTie on markdup BAMs from RNAVAR
@@ -255,33 +255,16 @@ workflow PGDIA {
       def isoform_results = GENERATE_NOVEL_ISOFORM_DB(
           RUN_STRINGTIE.out.stringtie_gtf   // emits: [ val(meta), path(gtf) ]
       )
-      isoform_fasta = isoform_results.isoform_db
-      isoform_tmap = isoform_results.isoform_tmap
-
-      //def isoform_fasta_gated = isoform_fasta.after(vcf_done)
-
-      //vcf_done.view { "VCF_DONE=$it ; class=${it.getClass()}" }
-      //isoform_fasta_gated.view { "ISOFORM_GATED = $it ; class=${it.getClass()}" }
-
-
-      def isoform_norm = isoform_fasta.map { meta, pep ->
-        tuple(meta.subMap(['id','single_end','dia_raw']), pep)
+      // Carry the BAM metadata separately from the stable sample ID.
+      def isoform_by_id = isoform_results.isoform_db.map { meta, pep ->
+          tuple(meta.id, meta.subMap(['id', 'single_end', 'dia_raw']), pep)
       }
-      def isoform_tmap_norm = isoform_tmap.map { meta, tmap ->
-        tuple(meta.subMap(['id','single_end','dia_raw']), tmap)
+      def tmap_by_id = isoform_results.isoform_tmap.map { meta, tmap ->
+          tuple(meta.id, tmap)
       }
-
-      def variant_norm = variant_fasta.map { meta, var_fa ->
-        tuple(meta.subMap(['id','single_end','dia_raw']), var_fa)
-      }
-
-
-      // Step 3: Combine protein DBs
-      combine_in_ch = variant_norm
-          .join(isoform_norm, by: 0, failOnMismatch: true)
-          .map { meta, var_fa, novel_fa ->
-              tuple(meta, var_fa, novel_fa)
-          }
+      def combine_in_ch = isoform_by_id
+          .join(variant_by_id, by: 0, failOnDuplicate: true, failOnMismatch: true)
+          .map { id, meta, novel_fa, var_fa -> tuple(meta, var_fa, novel_fa) }
 
       def ch_protein_ref = Channel.value(
         file(params.protein_reference_db, checkIfExists: true)
@@ -289,21 +272,12 @@ workflow PGDIA {
 
       def dbs = COMBINE_PROTEIN_DBS(combine_in_ch, ch_protein_ref)
 
-      def combined_db_ch = dbs.combined_db
-      def novel_db_ch = dbs.novel_db
-
-      def combined_db_norm = combined_db_ch.map { meta, protein_db ->
-        tuple(meta.subMap(['id','single_end','dia_raw']), protein_db)
-      }
-
-      def novel_db_norm = novel_db_ch.map { meta, novel_db ->
-        tuple(meta.subMap(['id','single_end','dia_raw']), novel_db)
-      }
-
-      def diann_input_ch = combined_db_norm
-        .join(novel_db_norm, by: 0, failOnMismatch: true)
-        .join(isoform_tmap_norm, by: 0, failOnMismatch: true)
-        .map { meta, protein_db, novel_db, iso_tmap ->
+      def novel_db_by_id = dbs.novel_db.map { meta, novel_db -> tuple(meta.id, novel_db) }
+      def diann_input_ch = dbs.combined_db
+        .map { meta, protein_db -> tuple(meta.id, meta, protein_db) }
+        .join(novel_db_by_id, by: 0, failOnDuplicate: true, failOnMismatch: true)
+        .join(tmap_by_id, by: 0, failOnDuplicate: true, failOnMismatch: true)
+        .map { id, meta, protein_db, novel_db, iso_tmap ->
           tuple(
             meta,
             protein_db,

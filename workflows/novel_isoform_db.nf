@@ -76,15 +76,23 @@ process TRANSDECODER_LONGORFS_PREDICT {
     tuple val(meta), path("${meta.id}.pep.fasta"), emit: pep_fasta
 
   script:
+    def longorfs_args = task.ext.longorfs_args ?: ''
+    def predict_args = task.ext.predict_args ?: ''
     """
     set -euo pipefail
+    # A successful GffRead run can yield zero transcripts. Keep this sample in the DB join.
+    if [[ -f "${fasta}" && ! -s "${fasta}" ]]; then
+        echo "${meta.id}: no novel transcripts, skipping TransDecoder" >&2
+        touch "${meta.id}.pep.fasta"
+        exit 0
+    fi
     shopt -s nullglob
 
     rm -rf ./*.transdecoder_dir
 
-    TransDecoder.LongOrfs -t ${fasta} -m 30 -O .
+    TransDecoder.LongOrfs -t "${fasta}" -m 30 -O . ${longorfs_args}
 
-    TransDecoder.Predict -t "${fasta}" --retain_long_orfs_length 30 -O .
+    TransDecoder.Predict -t "${fasta}" --retain_long_orfs_length 30 -O . ${predict_args}
 
     # Copy output to a stable name
     pep=\$(ls -1 *.transdecoder.pep | head -n 1)
@@ -127,10 +135,11 @@ workflow GENERATE_NOVEL_ISOFORM_DB {
     //    gffcompare_results.out.tmap: tuple(meta), path(tmap)
     def tmap_ch = GFFCOMPARE.out.tmap
 
-    tmap_and_gtf_ch = tmap_ch
-      .map { meta, tmap -> tuple(meta, tmap) }
-      .join( annotated_gtf.map { meta, gtf -> tuple(meta, gtf) }, by: 0, failOnMismatch: true )
-      .map { meta, tmap, gtf -> tuple(meta, tmap, gtf) }
+    def tmap_by_id = tmap_ch.map { meta, tmap -> tuple(meta.id, tmap) }
+    def tmap_and_gtf_ch = annotated_gtf
+      .map { meta, gtf -> tuple(meta.id, meta, gtf) }
+      .join(tmap_by_id, by: 0, failOnDuplicate: true, failOnMismatch: true)
+      .map { id, meta, gtf, tmap -> tuple(meta, tmap, gtf) }
 
     // 3) Filter .tmap file for novel isoforms
     def filtered_ids_ch = FILTER_ISOFORMS(tmap_and_gtf_ch)

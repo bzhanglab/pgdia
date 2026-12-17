@@ -1,3 +1,4 @@
+from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
 from Bio import SeqIO
 import sys
@@ -175,7 +176,7 @@ with open(translated_fasta_path, "r") as fasta_file:
                 else:
                     new_protein_seq = protein_seq[:int(protein_pos[0]) - 1] + change_info['Alternate AA'] + \
                                       protein_seq[int(protein_pos[1]):]
-            modified_record = SeqRecord(seq=new_protein_seq, id=modified_id, description=modified_description)
+            modified_record = SeqRecord(seq=Seq(new_protein_seq), id=modified_id, description=modified_description)
             modified_protein_records.append(modified_record)
         else:
             modified_protein_records.append(record)
