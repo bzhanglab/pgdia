@@ -12,6 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 DATA = Path(__file__).resolve().parent / "data"
 TRANSCRIPT_START = 501
+ISOFORM_BAM = "simulated_rna_isoforms.bam"
 
 PEPTIDES = (
     "VLGHENR",
@@ -43,6 +44,27 @@ def write_fasta(path: Path, name: str, sequence: str) -> None:
         handle.write(f">{name}\n")
         for offset in range(0, len(sequence), 80):
             handle.write(sequence[offset:offset + 80] + "\n")
+
+
+def spliced_reads(coding_sequence: str):
+    """Tile two unannotated splice paths through SIM_TX001 with 75-base reads."""
+    # Zero-based, half-open introns within the coding sequence. Both preserve frame.
+    for donor, acceptor in ((136, 319), (193, 319)):
+        intron = coding_sequence[donor:acceptor]
+        assert intron.startswith("GT") and intron.endswith("AG") and len(intron) % 3 == 0
+        transcript = coding_sequence[:donor] + coding_sequence[acceptor:]
+        last = len(transcript) - 75
+        for offset in [*range(0, last, 5), last]:
+            start = TRANSCRIPT_START + offset
+            cigar = "75M"
+            if offset >= donor:
+                start += len(intron)
+            elif offset + 75 > donor:
+                anchor = donor - offset
+                if min(anchor, 75 - anchor) < 12:
+                    continue
+                cigar = f"{anchor}M{len(intron)}N{75 - anchor}M"
+            yield start, cigar, transcript[offset:offset + 75]
 
 
 def main() -> None:
@@ -94,7 +116,17 @@ def main() -> None:
                 read_number += 1
         run(["samtools", "view", "--no-PG", "-b", "-o", str(unsorted_bam), str(sam)])
         run(["samtools", "sort", "--no-PG", "-o", str(bam), str(unsorted_bam)])
+        # Keep the original BAM as a zero-isoform control.
+        with sam.open("a", encoding="utf-8") as handle:
+            for start, cigar, sequence in spliced_reads(coding_sequence):
+                handle.write(
+                    f"SIM_READ_{read_number:04d}\t0\tchrSim\t{start}\t60\t{cigar}\t*\t0\t0\t"
+                    f"{sequence}\t{'I' * 75}\tRG:Z:SIM\tXS:A:+\n"
+                )
+                read_number += 1
+        run(["samtools", "sort", "--no-PG", "-o", str(DATA / ISOFORM_BAM), str(sam)])
     run(["samtools", "index", str(bam)])
+    run(["samtools", "index", str(DATA / ISOFORM_BAM)])
 
     variant_position = TRANSCRIPT_START + 2
     vcf = DATA / "simulated_vep_annotated.vcf"
@@ -124,8 +156,8 @@ def main() -> None:
     with samplesheet.open("w", encoding="utf-8") as handle:
         handle.write("sample,fastq_1,fastq_2,bam,bai,cram,crai,vcf,tbi,dia_raw,strandedness\n")
         handle.write(
-            f"SIM_DIA,,,{relative_data}/simulated_rna.bam,"
-            f"{relative_data}/simulated_rna.bam.bai,,,,,"
+            f"SIM_DIA,,,{relative_data}/{ISOFORM_BAM},"
+            f"{relative_data}/{ISOFORM_BAM}.bai,,,,,"
             f"{relative_data}/simulated_dia.mzML,unstranded\n"
         )
 
