@@ -24,7 +24,6 @@ The pipeline is built using [Nextflow](https://www.nextflow.io/) and processes d
 
 - `diann_output/<sample>/`
   - `<sample>_report.parquet`: DIA-NN precursor-level report.
-  - `<sample>_matrices.parquet`: DIA-NN quantitative matrices.
   - `<sample>_report_xic/*.xic.parquet`: one transition-level XIC file per DIA run.
   - `<sample>_novel_matrix.tsv`: postprocessed non-reference peptide matrix.
   - `<sample>_ref_matrix.tsv`: postprocessed reference peptide matrix.

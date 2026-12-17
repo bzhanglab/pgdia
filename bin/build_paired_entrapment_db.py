@@ -206,13 +206,20 @@ def database_substring_hits(peptides: set[str], fasta_paths: list[Path]) -> set[
     Includes non-enzymatic occurrences, independently of digestion settings.
     Nonstandard residues break matches; proteins are never joined together.
     """
+    records = (record for path in fasta_paths for record in fasta_records(path))
+    return set(peptide_reference_matches(peptides, records, collapse_i_to_l=True))
+
+
+def peptide_reference_matches(peptides, records, *, collapse_i_to_l=False):
+    """Map each matching peptide to its first containing FASTA record in one pass."""
     edges: list[dict[str, int]] = [{}]
     failure = [0]
     terminal: list[str | None] = [None]
     output_link = [0]
     for peptide in sorted(peptides):
         node = 0
-        for residue in peptide.replace("I", "L"):
+        key = normalize_peptide(peptide, collapse_i_to_l)
+        for residue in key:
             if residue not in edges[node]:
                 edges[node][residue] = len(edges)
                 edges.append({})
@@ -220,7 +227,7 @@ def database_substring_hits(peptides: set[str], fasta_paths: list[Path]) -> set[
                 terminal.append(None)
                 output_link.append(0)
             node = edges[node][residue]
-        terminal[node] = peptide.replace("I", "L")
+        terminal[node] = key
     queue = deque(edges[0].values())
     while queue:
         parent = queue.popleft()
@@ -232,19 +239,18 @@ def database_substring_hits(peptides: set[str], fasta_paths: list[Path]) -> set[
             failure[child] = edges[fallback].get(residue, 0)
             suffix = failure[child]
             output_link[child] = suffix if terminal[suffix] else output_link[suffix]
-    hits: set[str] = set()
-    for path in fasta_paths:
-        for record in fasta_records(path):
-            node = 0
-            for residue in str(record.seq).upper().replace("I", "L"):
-                while node and residue not in edges[node]:
-                    node = failure[node]
-                node = edges[node].get(residue, 0)
-                match = node
-                while match:
-                    if terminal[match]:
-                        hits.add(terminal[match])
-                    match = output_link[match]
+    hits = {}
+    for record in records:
+        node = 0
+        for residue in normalize_peptide(str(record.seq).upper(), collapse_i_to_l):
+            while node and residue not in edges[node]:
+                node = failure[node]
+            node = edges[node].get(residue, 0)
+            match = node
+            while match:
+                if terminal[match]:
+                    hits.setdefault(terminal[match], record.id)
+                match = output_link[match]
     return hits
 
 

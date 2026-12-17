@@ -36,7 +36,7 @@ reference FASTA and enter the search database through the RNA-seq workflow.
 | `data/simulated_genome.fasta`, `.fai`, and `.dict` | Small reference genome and indexes                                        |
 | `data/simulated_annotation.gtf`                    | Matching gene and transcript annotation                                   |
 | `data/simulated_vep_annotated.vcf`                 | One pre-annotated missense variant for database construction              |
-| `data/simulated_dia.mzML`                          | 281 MS1 and 1,405 MS2 centroided scans in five DIA windows                |
+| `data/simulated_dia.mzML`                          | Indexed mzML with 281 MS1 and 1,405 MS2 scans in five DIA windows        |
 | `data/simulated_dia_ground_truth.tsv`              | 294 simulated precursors with peptide class, protein ID, m/z and apex time |
 | `data/simulated_proteins.fasta`                    | Ten synthetic reference proteins, including the SIM_TX001 variant template |
 
@@ -60,13 +60,16 @@ docker version
 ## Step 2: configure DIA-NN
 
 The default profile expects a local Docker image named `127.0.0.1/diann-2.0.2:latest` and the
-executable `/diann-2.0.2/diann-linux` inside that image. Confirm the image and
-binary:
+executable `/diann-2.0.2/diann-linux` inside that image. Nextflow also needs
+`ps` from `procps`. Check both before running the example.
 
 ```bash
-docker image inspect 127.0.0.1/diann-2.0.2:latest >/dev/null
-docker run --rm 127.0.0.1/diann-2.0.2:latest /diann-2.0.2/diann-linux --help
+docker run --rm --pull=never 127.0.0.1/diann-2.0.2:latest \
+  sh -ec 'ps -p $$ >/dev/null && test -x /diann-2.0.2/diann-linux'
 ```
+
+The check exits silently on success. If `ps` is missing,
+[rebuild the image](../../README.md#build-the-dia-nn-docker-image-locally).
 
 If the image tag or executable differs, set both values before running:
 

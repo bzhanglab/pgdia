@@ -81,7 +81,8 @@ before use.
 On an x86-64 Linux machine with Docker running, use Bash, `curl`, and `unzip`
 to download the Academia Linux package and build with its bundled Dockerfile.
 The `DIANNV` argument overrides the Dockerfile's 2.0.1 default to match the
-extracted `diann-2.0.2` directory.
+extracted `diann-2.0.2` directory. The additional `procps` package supplies
+`ps` for Nextflow task monitoring. Rebuild older images that lack `ps`.
 
 ```bash
 (
@@ -91,8 +92,10 @@ extracted `diann-2.0.2` directory.
   curl -fL -o diann.zip \
     https://github.com/vdemichev/DiaNN/releases/download/2.0/DIA-NN-2.0.2-Academia-Linux.zip
   unzip -q diann.zip -d context
+  printf '\nRUN apt-get update && apt-get install -y --no-install-recommends procps\n' >> context/Dockerfile
   docker build --build-arg DIANNV=2.0.2 -t 127.0.0.1/diann-2.0.2:latest context
-  docker run --rm 127.0.0.1/diann-2.0.2:latest test -x /diann-2.0.2/diann-linux
+  docker run --rm --pull=never 127.0.0.1/diann-2.0.2:latest \
+    sh -ec 'ps -p $$ >/dev/null && test -x /diann-2.0.2/diann-linux'
 )
 ```
 
@@ -205,7 +208,7 @@ Published results are written under `--outdir` and typically include:
 | `stringtie/`             | Per-sample StringTie GTF assemblies                                                                                           |
 | `isoform_db/<sample>/`   | Predicted peptide FASTA from novel isoforms                                                                                   |
 | `protein_db/<sample>/`   | `<sample>_combined_protein_db.fa` and `<sample>_novel_protein_db.fa`                                                          |
-| `diann_output/<sample>/` | DIA-NN parquet report, matrices parquet, per-run transition XIC parquet files, and postprocessed novel/reference TSV matrices |
+| `diann_output/<sample>/` | DIA-NN Parquet report, per-run transition XIC files, and reference and non-reference TSV matrices |
 
 DIA-NN is run with `--xic`, which publishes transition-level chromatograms as
 `diann_output/<sample>/<sample>_report_xic/*.xic.parquet`. Use

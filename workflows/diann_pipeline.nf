@@ -84,7 +84,6 @@ process RUN_DIANN {
   output:
     tuple val(meta), path("${meta.id}_report.parquet"), emit: diann_report
     path("${meta.id}_lib.parquet"), optional: true
-    path("${meta.id}_matrices.parquet"), optional: true
     path("${meta.id}_report_xic"), emit: diann_xic, optional: true
 
   script:
@@ -97,10 +96,9 @@ process RUN_DIANN {
       --lib "" \\
       --threads ${task.cpus} \\
       --verbose 1 \\
-      --out "${meta.id}_report.parquet" \\
+      --out "\$PWD/${meta.id}_report.parquet" \\
       --qvalue 1 \\
       --matrices \\
-      --out-matrices "${meta.id}_matrices.parquet" \\
       --predictor \\
       --fasta "${protein_db_fa}" \\
       --fasta-search \\

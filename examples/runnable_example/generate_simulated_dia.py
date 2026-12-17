@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate a small deterministic DIA-MS mzML file for the PG-DIA example.
+"""Generate a small deterministic indexed DIA-MS mzML file for the PG-DIA example.
 
 The output is synthetic and is intended only for workflow smoke testing. It is
 not intended for benchmarking identification sensitivity or quantitative
@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import math
 import random
+import re
 import struct
 import zlib
 from pathlib import Path
@@ -314,6 +316,30 @@ def make_ms2(rt: float, targets: list[Target], rng: random.Random) -> tuple[list
     return [peak[0] for peak in peaks], [peak[1] for peak in peaks]
 
 
+def write_indexed_mzml(output_path: Path, root: ET.Element) -> None:
+    # Offsets count bytes from the start of the file, including the wrapper.
+    data = bytearray(b'<?xml version="1.0" encoding="UTF-8"?>\n')
+    data.extend(f'<indexedmzML xmlns="{NS}">\n'.encode())
+    data.extend(ET.tostring(root, encoding="utf-8"))
+    data.extend(b"\n")
+    index_start = len(data)
+    offsets = [
+        (match.start(), match.group(1))
+        for match in re.finditer(rb'<spectrum [^>]*\bid="([^"]+)"', data)
+    ]
+    if len(offsets) != len(root.findall(".//" + qname("spectrum"))):
+        raise ValueError("Incomplete mzML spectrum index")
+    data.extend(b'<indexList count="1">\n  <index name="spectrum">\n')
+    for offset, spectrum_id in offsets:
+        data.extend(b'    <offset idRef="%s">%d</offset>\n' % (spectrum_id, offset))
+    data.extend(b"  </index>\n</indexList>\n")
+    data.extend(f"<indexListOffset>{index_start}</indexListOffset>\n<fileChecksum>".encode())
+    # The indexed mzML checksum includes the opening fileChecksum tag.
+    data.extend(hashlib.sha1(data).hexdigest().encode())
+    data.extend(b"</fileChecksum>\n</indexedmzML>\n")
+    output_path.write_bytes(data)
+
+
 def build_mzml(output_path: Path, targets: list[Target]) -> None:
     root = ET.Element(
         qname("mzML"),
@@ -405,7 +431,7 @@ def build_mzml(output_path: Path, targets: list[Target]) -> None:
 
     ET.indent(root, space="  ")
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    ET.ElementTree(root).write(output_path, encoding="utf-8", xml_declaration=True)
+    write_indexed_mzml(output_path, root)
 
 
 def write_ground_truth(output_dir: Path, targets: list[Target], proteins: dict[str, str]) -> None:

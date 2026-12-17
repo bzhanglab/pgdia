@@ -5,6 +5,7 @@ import re
 
 import pandas as pd
 from Bio import SeqIO
+from build_paired_entrapment_db import peptide_reference_matches
 
 
 sample_name = ""
@@ -14,11 +15,11 @@ isoform_annotation_path = None
 novel_fasta_path = None
 reference_fasta_path = None
 
-seq_dict = {}
+reference_ids = set()
+reference_records = []
 ensp_ensg_dict = {}
 enst_ensg_dict = {}
 ensg_gene_dict = {}
-known_seqs = []
 
 REFERENCE_PROTEIN_PREFIXES = ("ENSP", "ENSMUSP")
 REFERENCE_TRANSCRIPT_RE = re.compile(r"(ENST\d+(?:\.\d+)?|ENSMUST\d+(?:\.\d+)?)")
@@ -51,7 +52,7 @@ def parse_args():
     )
     parser.add_argument(
         "--reference-fasta",
-        help="Reference protein FASTA used to map ENSP/ENST to gene IDs/symbols.",
+        help="Reference FASTA for peptide classification and gene annotation.",
     )
     return parser.parse_args()
 
@@ -81,11 +82,11 @@ def configure_context(args):
 
 
 def load_reference_maps(reference_fasta):
-    seq_dict.clear()
+    reference_ids.clear()
+    reference_records.clear()
     ensp_ensg_dict.clear()
     enst_ensg_dict.clear()
     ensg_gene_dict.clear()
-    known_seqs.clear()
 
     if not reference_fasta:
         print("Reference FASTA was not provided; gene symbol annotation will be limited.")
@@ -96,16 +97,16 @@ def load_reference_maps(reference_fasta):
         return
 
     for record in SeqIO.parse(reference_fasta, "fasta"):
-        known_seqs.append(str(record.seq))
         if record.id.startswith("Cont|"):
             continue
 
+        reference_records.append(record)
+        reference_ids.add(reference_record_id(record.id))
         parts = record.id.split("|")
         if len(parts) < 3:
             continue
 
         rid = parts[1]
-        seq_dict[rid] = record
 
         rids = rid.split("_")
         if len(rids) >= 3:
@@ -125,7 +126,7 @@ def convert_parquet_to_tsv(file_path):
 
 
 def reference_record_id(entry):
-    token = str(entry).split(";")[0]
+    token = str(entry).split(";")[0].strip()
     parts = token.split("|")
     if len(parts) >= 3:
         return parts[1]
@@ -134,7 +135,7 @@ def reference_record_id(entry):
 
 def is_reference_protein_id(entry):
     rid = reference_record_id(entry)
-    return rid.startswith(REFERENCE_PROTEIN_PREFIXES)
+    return rid in reference_ids or rid.startswith(REFERENCE_PROTEIN_PREFIXES)
 
 
 def reference_gene_id(entry):
@@ -146,14 +147,27 @@ def reference_gene_id(entry):
 
 
 def prioritize_ensp(entry):
-    if ";" in entry:
-        parts = entry.split(";")
-        first_part = parts[0]
-        if not is_reference_protein_id(first_part):
-            ensp_candidates = [p for p in parts if is_reference_protein_id(p)]
-            return ensp_candidates[0] if ensp_candidates else first_part
-        return first_part
-    return entry
+    parts = [part.strip() for part in entry.split(";")]
+    return next((part for part in parts if is_reference_protein_id(part)), parts[0])
+
+
+def classify_precursors(df):
+    """Prefer reference evidence without changing the protein IDs reported by DIA-NN."""
+    # Parquet may store the IDs as categories without the matched reference ID.
+    processed = df["Protein.Ids"].astype(object).fillna("").map(prioritize_ensp)
+    novel = ~processed.map(is_reference_protein_id)
+    if reference_records:
+        # DIA-NN may report only the isoform for a shared peptide. Search
+        # target sequences against the reference before splitting the matrices.
+        candidates = novel & df["Decoy"].eq(0) & ~processed.str.startswith("Cont|")
+        peptides = df.loc[candidates, "Stripped.Sequence"].dropna().str.upper()
+        if not peptides.empty:
+            hits = peptide_reference_matches(set(peptides), reference_records)
+            matched = peptides.map(hits).dropna()
+            processed.loc[matched.index] = matched
+            novel.loc[matched.index] = False
+    df["Processed_Protein.Ids"] = processed
+    df["Novel"] = novel
 
 
 def get_id_num(df):
@@ -225,14 +239,12 @@ def compute_global_fdr(df_subset, sort_column):
 
 
 def compute_separate_fdr(df_all, fdr_level):
-    # Apply the function to modify the "Protein.Ids" column
-    # if there are multiple protein assignment for one peptide sequence, prioritize the reference one
-    df_all["Processed_Protein.Ids"] = df_all["Protein.Ids"].apply(prioritize_ensp)
+    classify_precursors(df_all)
     global_score_cutoff = 0.01
 
     # df_all = df_all.sort_values(by="Q.Value", ascending=True).reset_index(drop=True)
     # Split into two groups, separate all IDs in the report
-    df_other = df_all[~df_all["Processed_Protein.Ids"].apply(is_reference_protein_id)]  # Non-ref group
+    df_other = df_all[df_all["Novel"]]
 
     if fdr_level == "psm":
         global_score_column = "Q.Value"
@@ -321,18 +333,6 @@ def get_pr_matrix(df):
     final_combined_df_int = final_combined_df.merge(sorted_intensity_df, on="Precursor.Id", how="left")
 
     return final_combined_df_int
-
-
-def check_novel_seqs(novel_df):
-
-    # reference_seqs = get_known_seqs("../rna-seq-results/combined_protein_db/GENCODE.V42.basic.CHR_uniprot_like.fa")
-    not_novel_cnt = 0
-    for i in range(novel_df.shape[0]):
-        pep = novel_df.at[i, "Stripped.Sequence"]
-        if pep in known_seqs:
-            print(novel_df.at[i, "Protein.Ids"], i)
-            not_novel_cnt += 1
-    print(f"There are {not_novel_cnt} of peptides which are not novel")
 
 
 def extract_var_annotation(fasta_path):
@@ -439,8 +439,7 @@ def get_gene_info(input_df, var_fasta_path, isoform_file_path):
 def process_report_with_separate_fdr():
     df_fdr = convert_parquet_to_tsv(data_path)
 
-    df_fdr["Processed_Protein.Ids"] = df_fdr["Protein.Ids"].apply(prioritize_ensp)
-    df_fdr["Novel"] = ~df_fdr["Processed_Protein.Ids"].apply(is_reference_protein_id)
+    classify_precursors(df_fdr)
 
     run_dfs = split_by_run_index(df_fdr)
     filtered_ensp = []
@@ -490,9 +489,6 @@ def process_report_with_separate_fdr():
 def recalculate_global_fdr():
     df_fdr = convert_parquet_to_tsv(data_path)
 
-    df_fdr["Processed_Protein.Ids"] = df_fdr["Protein.Ids"].apply(prioritize_ensp)
-    df_fdr["Novel"] = ~df_fdr["Processed_Protein.Ids"].apply(is_reference_protein_id)
-
     run_dfs = split_by_run_index(df_fdr)
 
     # Compute run-specific and global FDR together
@@ -508,11 +504,12 @@ def recalculate_global_fdr():
     global_df, _, global_fdr_df = compute_global_fdr(merged_fdr_run_df, "Global.Q.Value")
     print(f"global FDR only: {global_fdr_df.shape[0]}")
     get_id_num(global_fdr_df)
-    global_fdr_df = global_fdr_df[(global_fdr_df["Cumulative FDR"] <= 0.01)]
+    global_fdr_df = global_fdr_df[global_fdr_df["Cumulative FDR"] <= 0.01].copy()
     print(f"global FDR and run-specific FDR: {global_fdr_df.shape[0]}")
     get_id_num(global_fdr_df)
     # global_fdr_df.to_csv(data_path_prefix + "_global_fdr_report.tsv", sep='\t', index=None)
 
+    classify_precursors(global_fdr_df)
     global_pr_matrix = get_pr_matrix(global_fdr_df)
     global_pr_matrix = global_pr_matrix.sort_values(by="Precursor.Id").reset_index(drop=True)
 
@@ -525,10 +522,6 @@ def recalculate_global_fdr():
     global_pr_matrix_ensp.to_csv(data_path_prefix + "_ref_matrix.tsv", sep='\t', index=None)
 
     global_pr_matrix_novel = global_pr_matrix[global_pr_matrix["Novel"]].reset_index(drop=True)
-    if known_seqs:
-        check_novel_seqs(global_pr_matrix_novel)  # double check whether the novel sequences are included in reference DB
-    else:
-        print("Skipping novel sequence check: reference FASTA was not loaded.")
     global_pr_matrix_novel.to_csv(data_path_prefix + "_novel_matrix.tsv", sep='\t', index=None)
 
 
