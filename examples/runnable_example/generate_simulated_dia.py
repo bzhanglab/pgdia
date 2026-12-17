@@ -15,6 +15,7 @@ import random
 import struct
 import zlib
 from pathlib import Path
+from typing import NamedTuple
 from xml.etree import ElementTree as ET
 
 
@@ -49,21 +50,18 @@ AMINO_ACID_MASS = {
     "V": 99.068413945,
 }
 
-# Sequence, precursor charge, retention-time apex (minutes), peak height.
-PEPTIDES = (
-    ("VLGHENR", 2, 3.4, 850_000.0),
-    ("PEPTIDER", 2, 4.6, 1_100_000.0),
-    ("SDFGHLEK", 2, 5.7, 760_000.0),
-    ("VAVVQAEK", 2, 6.8, 930_000.0),
-    ("FQGQVLDSLR", 2, 8.0, 1_250_000.0),
-    ("LSEPAELTDAVK", 2, 9.3, 980_000.0),
-    ("LGEYGFQNALIVR", 2, 10.5, 1_300_000.0),
-    ("AGLCQTFVYGGCR", 2, 11.7, 880_000.0),
-    ("TMTDIDGDGTITTK", 2, 13.0, 1_020_000.0),
-    ("YLQEIYNSNNQK", 2, 14.2, 1_180_000.0),
-)
+DIA_WINDOWS = tuple((float(low), float(low + 100)) for low in range(305, 805, 100))
+CYCLE_MIN = 0.05
+PEAK_SIGMA_MIN = 0.16
 
-DIA_WINDOWS = ((400.0, 500.0), (500.0, 600.0), (600.0, 700.0), (700.0, 800.0))
+
+class Target(NamedTuple):
+    sequence: str
+    charge: int
+    apex: float
+    height: float
+    category: str
+    protein_id: str
 
 
 def qname(tag: str) -> str:
@@ -96,20 +94,83 @@ def precursor_mz(sequence: str, charge: int) -> float:
     return (peptide_mass(sequence) + charge * PROTON) / charge
 
 
-def fragment_ions(sequence: str) -> list[float]:
+def isotope_mzs(mz: float, charge: int) -> tuple[float, float, float]:
+    return mz, mz + 1.003355 / charge, mz + 2.006710 / charge
+
+
+def build_targets() -> tuple[list[Target], dict[str, str]]:
+    # The variant annotator looks up SIM_TX001 in the second FASTA header field.
+    proteins = {"SIM_P001|SIM_TX001|SIM_GENE001": "MVLGHENR"}
+    variant_id = "var_SIM_VAR_001_chrSim.503.G.A_SIM_TX001_SIM_GENE001_M1/176I_Source=simulated"
+    # Actual tryptic products of the M1I variant and the two assembled splice
+    # junctions (chrSim:694-819 and 637-819). Never add these to the reference.
+    targets = [
+        Target("IVLGHENR", 2, 4.50, 8_000_000, "variant", variant_id),
+        Target("IVLGHENR", 3, 4.50, 2_400_000, "variant", variant_id),
+        Target("LGEYEIYNSNNQK", 2, 8.25, 7_500_000, "isoform", "STRG.1.1.p1"),
+        Target("LGEYEIYNSNNQK", 3, 8.25, 3_200_000, "isoform", "STRG.1.1.p1"),
+        Target("FQGQVLDSLQIYNSNNQK", 3, 12.75, 8_500_000, "isoform", "STRG.1.2.p1"),
+    ]
+    reference = Target(
+        "LGEYGFQNALIVR", 2, 11.25, 8_000_000, "reference", "ENSPSIM007_ENSTSIM007_ENSGSIM007"
+    )
+    targets.append(reference)
+    # Supply a reproducible background of fully tryptic precursors for mass
+    # and retention-time calibration. Keep ten reference proteins in total.
+    rng = random.Random(31415)
+    used_mz = [
+        mass for t in targets for mass in isotope_mzs(precursor_mz(t.sequence, t.charge), t.charge)
+    ]
+    for index in range(2, 11):
+        rid = f"ENSPSIM{index:03d}_ENSTSIM{index:03d}_ENSGSIM{index:03d}"
+        header = f"sp|{rid}|SIM_GENE{index:03d}"
+        peptides = []
+        for _ in range(32):
+            for _attempt in range(1000):
+                sequence = "".join(rng.choices("ADEFGHILNPQSTVWY", k=rng.randint(8, 12)))
+                sequence += rng.choice("KR")
+                if not peptides:
+                    sequence = "M" + sequence
+                if sequence.startswith("P"):
+                    continue
+                mz = precursor_mz(sequence, 2)
+                if not any(lo + 2 < mz < hi - 2 for lo, hi in DIA_WINDOWS):
+                    continue
+                # Keep adjacent isotope envelopes distinct in the MS1 survey.
+                envelope = isotope_mzs(mz, 2)
+                if all(abs(ion - other) > 0.015 for ion in envelope for other in used_mz):
+                    break
+            else:
+                raise RuntimeError("Could not place an isolated reference precursor")
+            used_mz.extend(envelope)
+            peptides.append(sequence)
+            hydrophobic = sum(aa in "FILVWY" for aa in sequence)
+            rt = min(15.2, max(2.8, 3.8 + 1.30 * hydrophobic + rng.uniform(-1.0, 1.0)))
+            targets.append(Target(sequence, 2, rt, rng.randint(250_000, 1_400_000), "reference", rid))
+        if rid == reference.protein_id:
+            peptides.append(reference.sequence)
+        proteins[header] = "".join(peptides)
+    return targets, proteins
+
+
+def fragment_ions(sequence: str, charge: int) -> list[tuple[float, float]]:
     residue_masses = [
         AMINO_ACID_MASS[aa] + (CARBAMIDOMETHYL if aa == "C" else 0.0)
         for aa in sequence
     ]
-    ions: list[float] = []
+    ions = []
     for cut in range(1, len(sequence)):
-        b_ion = sum(residue_masses[:cut]) + PROTON
-        y_ion = sum(residue_masses[cut:]) + WATER + PROTON
-        if 300.0 <= b_ion <= 1500.0:
-            ions.append(b_ion)
-        if 300.0 <= y_ion <= 1500.0:
-            ions.append(y_ion)
-    return sorted(set(round(mz, 6) for mz in ions))
+        b_mass = sum(residue_masses[:cut])
+        y_mass = sum(residue_masses[cut:]) + WATER
+        # Favor the y series of K/R-terminated peptides, with additional
+        # doubly charged fragments for triply charged precursors.
+        weight = 1.0 / (1.0 + 0.08 * (cut - len(sequence) * 0.45) ** 2)
+        ions.append((b_mass + PROTON, 0.22 * weight))
+        ions.append((y_mass + PROTON, 0.85 * weight))
+        if charge == 3:
+            ions.append((y_mass / 2 + PROTON, 0.32 * weight))
+            ions.append((b_mass / 2 + PROTON, 0.10 * weight))
+    return [(mz, intensity) for mz, intensity in ions if 300 <= mz <= 1500]
 
 
 def encode(values: list[float]) -> str:
@@ -187,7 +248,7 @@ def add_spectrum(
     )
     scan_window_list = ET.SubElement(scan, qname("scanWindowList"), {"count": "1"})
     scan_window = ET.SubElement(scan_window_list, qname("scanWindow"))
-    lower_limit, upper_limit = (350.0, 1200.0) if ms_level == 1 else (300.0, 1500.0)
+    lower_limit, upper_limit = (300.0, 1200.0) if ms_level == 1 else (300.0, 1500.0)
     add_cv(scan_window, "MS:1000501", "scan window lower limit", lower_limit,
            unit=("MS", "MS:1000040", "m/z"))
     add_cv(scan_window, "MS:1000500", "scan window upper limit", upper_limit,
@@ -209,6 +270,9 @@ def add_spectrum(
                unit=("MS", "MS:1000040", "m/z"))
         add_cv(isolation, "MS:1000829", "isolation window upper offset", upper - center,
                unit=("MS", "MS:1000040", "m/z"))
+        selected = ET.SubElement(precursor, qname("selectedIonList"), {"count": "1"})
+        ion = ET.SubElement(selected, qname("selectedIon"))
+        add_cv(ion, "MS:1000744", "selected ion m/z", center, unit=("MS", "MS:1000040", "m/z"))
         activation = ET.SubElement(precursor, qname("activation"))
         add_cv(activation, "MS:1000422", "beam-type collision-induced dissociation")
         add_cv(activation, "MS:1000045", "collision energy", 30,
@@ -219,49 +283,38 @@ def add_spectrum(
     add_binary_array(array_list, intensities, "intensity")
 
 
-def make_ms1(rt: float, rng: random.Random) -> tuple[list[float], list[float]]:
+def make_ms1(rt: float, targets: list[Target], rng: random.Random) -> tuple[list[float], list[float]]:
     peaks: list[tuple[float, float]] = []
-    for sequence, charge, apex, height in PEPTIDES:
-        mz = precursor_mz(sequence, charge)
-        if not 350.0 <= mz <= 1200.0:
-            continue
-        profile = math.exp(-0.5 * ((rt - apex) / 0.34) ** 2)
-        intensity = height * profile
+    for target in targets:
+        charge = target.charge
+        mz = precursor_mz(target.sequence, charge)
+        intensity = target.height * math.exp(-0.5 * ((rt - target.apex) / PEAK_SIGMA_MIN) ** 2)
         if intensity > 50.0:
-            peaks.extend(
-                [
-                    (mz, intensity),
-                    (mz + 1.003355 / charge, intensity * 0.46),
-                    (mz + 2.006710 / charge, intensity * 0.18),
-                ]
-            )
+            isotope = peptide_mass(target.sequence) * 0.00055
+            mz *= 1 + rng.uniform(-0.5e-6, 0.5e-6)
+            abundances = (intensity, intensity * isotope, intensity * isotope ** 2 / 2)
+            peaks.extend(zip(isotope_mzs(mz, charge), abundances))
     for _ in range(20):
-        peaks.append((rng.uniform(350.0, 1200.0), rng.uniform(40.0, 350.0)))
+        peaks.append((rng.uniform(300.0, 1200.0), rng.uniform(40.0, 350.0)))
     peaks.sort()
     return [peak[0] for peak in peaks], [peak[1] for peak in peaks]
 
 
-def make_ms2(rt: float, window: tuple[float, float], rng: random.Random) -> tuple[list[float], list[float]]:
-    lower, upper = window
+def make_ms2(rt: float, targets: list[Target], rng: random.Random) -> tuple[list[float], list[float]]:
     peaks: list[tuple[float, float]] = []
-    for sequence, charge, apex, height in PEPTIDES:
-        mz = precursor_mz(sequence, charge)
-        if not lower <= mz < upper:
-            continue
-        profile = math.exp(-0.5 * ((rt - apex) / 0.34) ** 2)
-        fragments = fragment_ions(sequence)
-        for rank, fragment_mz in enumerate(fragments):
-            relative = 0.75 / (1.0 + 0.10 * rank)
-            intensity = height * profile * relative
+    for target in targets:
+        profile = math.exp(-0.5 * ((rt - target.apex) / PEAK_SIGMA_MIN) ** 2)
+        for fragment_mz, relative in fragment_ions(target.sequence, target.charge):
+            intensity = target.height * profile * relative * rng.uniform(0.98, 1.02)
             if intensity > 25.0:
-                peaks.append((fragment_mz, intensity))
+                peaks.append((fragment_mz * (1 + rng.uniform(-1e-6, 1e-6)), intensity))
     for _ in range(24):
         peaks.append((rng.uniform(300.0, 1500.0), rng.uniform(25.0, 220.0)))
     peaks.sort()
     return [peak[0] for peak in peaks], [peak[1] for peak in peaks]
 
 
-def build_mzml(output_path: Path) -> None:
+def build_mzml(output_path: Path, targets: list[Target]) -> None:
     root = ET.Element(
         qname("mzML"),
         {
@@ -289,7 +342,6 @@ def build_mzml(output_path: Path) -> None:
     add_cv(file_content, "MS:1000580", "MSn spectrum")
     add_cv(file_content, "MS:1000127", "centroid spectrum")
     add_cv(file_content, "MS:1003215", "data-independent acquisition")
-    ET.SubElement(file_description, qname("sourceFileList"), {"count": "0"})
 
     software_list = ET.SubElement(root, qname("softwareList"), {"count": "1"})
     software = ET.SubElement(software_list, qname("software"), {"id": "PGDIA_SIM", "version": "1.0"})
@@ -315,7 +367,7 @@ def build_mzml(output_path: Path) -> None:
     run = ET.SubElement(root, qname("run"), {
         "id": "simulated_dia_run", "defaultInstrumentConfigurationRef": "IC1",
     })
-    cycle_times = [2.0 + 0.2 * index for index in range(71)]
+    cycle_times = [2.0 + CYCLE_MIN * index for index in range(281)]
     spectrum_count = len(cycle_times) * (1 + len(DIA_WINDOWS))
     spectrum_list = ET.SubElement(run, qname("spectrumList"), {
         "count": str(spectrum_count), "defaultDataProcessingRef": "DP1",
@@ -325,20 +377,23 @@ def build_mzml(output_path: Path) -> None:
     spectrum_index = 0
     scan_number = 1
     for rt in cycle_times:
-        mz_values, intensities = make_ms1(rt, rng)
+        active = [t for t in targets if abs(rt - t.apex) < 6 * PEAK_SIGMA_MIN]
+        mz_values, intensities = make_ms1(rt, active, rng)
         ms1_id = f"controllerType=0 controllerNumber=1 scan={scan_number}"
         add_spectrum(
             spectrum_list, spectrum_index, scan_number, rt, 1, mz_values, intensities,
         )
         spectrum_index += 1
         scan_number += 1
-        for window in DIA_WINDOWS:
-            mz_values, intensities = make_ms2(rt + 0.02, window, rng)
+        for offset, window in enumerate(DIA_WINDOWS, 1):
+            ms2_rt = rt + offset * CYCLE_MIN / (len(DIA_WINDOWS) + 1)
+            selected = [t for t in active if window[0] <= precursor_mz(t.sequence, t.charge) < window[1]]
+            mz_values, intensities = make_ms2(ms2_rt, selected, rng)
             add_spectrum(
                 spectrum_list,
                 spectrum_index,
                 scan_number,
-                rt + 0.02,
+                ms2_rt,
                 2,
                 mz_values,
                 intensities,
@@ -348,31 +403,25 @@ def build_mzml(output_path: Path) -> None:
             spectrum_index += 1
             scan_number += 1
 
-    ET.SubElement(run, qname("chromatogramList"), {
-        "count": "0", "defaultDataProcessingRef": "DP1",
-    })
-
     ET.indent(root, space="  ")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     ET.ElementTree(root).write(output_path, encoding="utf-8", xml_declaration=True)
 
 
-def write_ground_truth(output_dir: Path) -> None:
+def write_ground_truth(output_dir: Path, targets: list[Target], proteins: dict[str, str]) -> None:
     with (output_dir / "simulated_dia_ground_truth.tsv").open("w", encoding="utf-8") as handle:
-        handle.write("peptide\tcharge\tprecursor_mz\trt_apex_min\tpeak_height\n")
-        for sequence, charge, apex, height in PEPTIDES:
+        handle.write("peptide\tcharge\tprecursor_mz\trt_apex_min\tpeak_height\tcategory\tprotein_id\n")
+        for sequence, charge, apex, height, category, protein_id in targets:
             handle.write(
                 f"{sequence}\t{charge}\t{precursor_mz(sequence, charge):.6f}\t"
-                f"{apex:.2f}\t{height:.0f}\n"
+                f"{apex:.4f}\t{height:.0f}\t{category}\t{protein_id}\n"
             )
 
     with (output_dir / "simulated_proteins.fasta").open("w", encoding="utf-8") as handle:
-        for index, (sequence, _, _, _) in enumerate(PEPTIDES, start=1):
-            handle.write(
-                f">SIM_P{index:03d}|SIM_TX{index:03d}|SIM_GENE{index:03d} "
-                f"synthetic protein containing {sequence}\n"
-            )
-            handle.write(f"M{sequence}\n")
+        for header, sequence in proteins.items():
+            handle.write(f">{header} synthetic reference protein\n")
+            for offset in range(0, len(sequence), 60):
+                handle.write(sequence[offset:offset + 60] + "\n")
 
 
 def parse_args() -> argparse.Namespace:
@@ -390,8 +439,21 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     output_path = args.output.resolve()
-    build_mzml(output_path)
-    write_ground_truth(output_path.parent)
+    targets, proteins = build_targets()
+    for target in targets:
+        mz = precursor_mz(target.sequence, target.charge)
+        if sum(lo <= mz < hi for lo, hi in DIA_WINDOWS) != 1:
+            raise ValueError(f"Precursor outside DIA windows: {target}")
+        # Treat isobaric I/L substitutions as indistinguishable.
+        matches = [
+            header.split("|")[1] for header, sequence in proteins.items()
+            if target.sequence.replace("I", "L") in sequence.replace("I", "L")
+        ]
+        expected = [target.protein_id] if target.category == "reference" else []
+        if matches != expected:
+            raise ValueError(f"Unexpected reference matches for {target.sequence}: {matches}")
+    build_mzml(output_path, targets)
+    write_ground_truth(output_path.parent, targets, proteins)
     print(f"Wrote {output_path}")
 
 

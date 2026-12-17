@@ -22,7 +22,9 @@ The example includes two unannotated splice junctions in `SIM_TX001`. The
 simulated reads skip bases 637–819 or 694–819 of `chrSim` (1-based, inclusive).
 Both splice paths preserve the reading frame. The test profile requests
 complete ORFs and skips start-site model training on this two-transcript set.
-The simulated DIA spectra are unchanged.
+The simulated DIA data include a peptide spanning each splice junction and
+one carrying the M1I substitution. These sequences are absent from the
+reference FASTA and enter the search database through the RNA-seq workflow.
 
 ## Included inputs
 
@@ -34,9 +36,9 @@ The simulated DIA spectra are unchanged.
 | `data/simulated_genome.fasta`, `.fai`, and `.dict` | Small reference genome and indexes                                        |
 | `data/simulated_annotation.gtf`                    | Matching gene and transcript annotation                                   |
 | `data/simulated_vep_annotated.vcf`                 | One pre-annotated missense variant for database construction              |
-| `data/simulated_dia.mzML`                          | 71 MS1 and 284 MS2 centroided scans in four DIA windows                   |
-| `data/simulated_dia_ground_truth.tsv`              | Ten peptide sequences and their simulated precursor/retention-time values |
-| `data/simulated_proteins.fasta`                    | Reference proteins containing the simulated DIA peptides                  |
+| `data/simulated_dia.mzML`                          | 281 MS1 and 1,405 MS2 centroided scans in five DIA windows                |
+| `data/simulated_dia_ground_truth.tsv`              | 294 simulated precursors with peptide class, protein ID, m/z and apex time |
+| `data/simulated_proteins.fasta`                    | Ten synthetic reference proteins, including the SIM_TX001 variant template |
 
 ## Step 1: install the runtime
 
@@ -121,6 +123,17 @@ The key expected paths are listed in
 [`expected_outputs/README.md`](expected_outputs/README.md). A successful run
 should include the per-sample combined protein database and DIA-NN report under
 `results/test`.
+
+Look for these sequences in the `Stripped.Sequence` column of the two matrices.
+The [ground truth](data/simulated_dia_ground_truth.tsv) lists the signals inserted
+into the mzML. DIA-NN determines which identifications pass the search filters.
+
+| Peptide class | Sequence | Charge | Apex (min) | Matrix |
+|---|---|---|---|---|
+| Reference | `LGEYGFQNALIVR` | 2+ | 11.25 | `SIM_DIA_ref_matrix.tsv` |
+| Variant (M1I) | `IVLGHENR` | 2+, 3+ | 4.50 | `SIM_DIA_novel_matrix.tsv` |
+| Isoform (skips 694–819) | `LGEYEIYNSNNQK` | 2+, 3+ | 8.25 | `SIM_DIA_novel_matrix.tsv` |
+| Isoform (skips 637–819) | `FQGQVLDSLQIYNSNNQK` | 3+ | 12.75 | `SIM_DIA_novel_matrix.tsv` |
 
 ## Regenerate the fixtures
 
