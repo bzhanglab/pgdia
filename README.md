@@ -24,7 +24,7 @@ For each sample, the workflow:
 
 This is a sample-matched workflow: each RNA-seq sample is paired to one DIA raw input and yields its own customized database and DIA-NN output.
 
-A small [simulated DIA-MS fixture](examples/runnable_example/README.md) is included for local file-ingestion and DIA-NN integration testing.
+The [PG-DIA runnable example](examples/runnable_example/README.md) uses simulated RNA-seq and DIA-MS data to test local file ingestion and DIA-NN integration.
 
 ## Inputs
 
