@@ -72,6 +72,35 @@ For the RNA variant branch:
 
 ## Quick start
 
+### Build the DIA-NN Docker image locally
+
+PG-DIA uses DIA-NN 2.0.2 from the [DIA-NN 2.0 release](https://github.com/vdemichev/DiaNN/releases/tag/2.0).
+Review the [DIA-NN academic license](https://github.com/vdemichev/DiaNN/releases/download/2.0/LICENSE.txt)
+before use. Build the image locally and do not redistribute it without permission.
+
+On an x86-64 Linux machine with Docker running, use Bash, `curl`, and `unzip`
+to download the Academia Linux package and build with its bundled Dockerfile.
+The `DIANNV` argument overrides the Dockerfile's 2.0.1 default to match the
+extracted `diann-2.0.2` directory.
+
+```bash
+(
+  set -eu
+  build_dir=$(mktemp -d)
+  cd "$build_dir"
+  curl -fL -o diann.zip \
+    https://github.com/vdemichev/DiaNN/releases/download/2.0/DIA-NN-2.0.2-Academia-Linux.zip
+  unzip -q diann.zip -d context
+  docker build --build-arg DIANNV=2.0.2 -t diann-2.0.2:latest context
+  docker run --rm diann-2.0.2:latest test -x /diann-2.0.2/diann-linux
+)
+```
+
+The last command exits silently on success. Both the image tag and executable
+path match PG-DIA's defaults, so you can omit `--diann_image` and `--diann_bin`.
+
+### Run PG-DIA
+
 For a repository-local test using simulated RNA-seq, variant, reference, and
 DIA-MS inputs, follow the [runnable example tutorial](examples/runnable_example/README.md):
 
@@ -113,7 +142,7 @@ Useful runtime options:
 
 - `-profile docker`, `-profile singularity`, `-profile conda`, or `-profile mamba`
 - `-resume` to continue from a previous run
-- `--diann_image` to point to a DIA-NN container image name or tarball; download the [DIA-NN 2.0.2 image](https://aws2.zhang-lab.org/diann-2.0.2.tar.gz)
+- `--diann_image` to specify a different local image name or tarball (see [local build instructions](#build-the-dia-nn-docker-image-locally))
 - `--diann_bin` if the DIA-NN executable path inside the image differs from the default
 - `--diann_cpus` to control DIA-NN threads
 

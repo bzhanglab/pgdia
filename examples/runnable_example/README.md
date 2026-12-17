@@ -18,12 +18,19 @@ cache is much larger than the test data. The bundled VEP-style annotated VCF is
 therefore used by the protein-database branch. Variant calling and filtering
 still run and can be inspected in the Nextflow work directory.
 
+The example includes two unannotated splice junctions in `SIM_TX001`. The
+simulated reads skip bases 637–819 or 694–819 of `chrSim` (1-based, inclusive).
+Both splice paths preserve the reading frame. The test profile requests
+complete ORFs and skips start-site model training on this two-transcript set.
+The simulated DIA spectra are unchanged.
+
 ## Included inputs
 
 | File                                               | Purpose                                                                   |
 | -------------------------------------------------- | ------------------------------------------------------------------------- |
 | `samplesheet.csv`                                  | One-row PG-DIA input sheet linking the RNA-seq and DIA-MS files           |
-| `data/simulated_rna.bam` and `.bai`                | Coordinate-sorted RNA-seq alignment and index                             |
+| `data/simulated_rna_isoforms.bam` and `.bai`       | Default alignment with reference and splice-junction reads               |
+| `data/simulated_rna.bam` and `.bai`                | Original reference-only control with no novel isoforms                   |
 | `data/simulated_genome.fasta`, `.fai`, and `.dict` | Small reference genome and indexes                                        |
 | `data/simulated_annotation.gtf`                    | Matching gene and transcript annotation                                   |
 | `data/simulated_vep_annotated.vcf`                 | One pre-annotated missense variant for database construction              |
@@ -38,7 +45,7 @@ The example requires:
 - Nextflow 24.10.5 or later
 - Java 17 or later
 - Docker, with permission to run containers
-- the project-specific DIA-NN Docker image used by PG-DIA
+- the DIA-NN 2.0.2 Docker image ([build it locally](../../README.md#build-the-dia-nn-docker-image-locally))
 
 Check the first three requirements:
 
@@ -125,7 +132,7 @@ indexes.
 python3 examples/runnable_example/generate_simulated_dia.py
 python3 examples/runnable_example/generate_workflow_inputs.py
 xmllint --noout examples/runnable_example/data/simulated_dia.mzML
-samtools quickcheck examples/runnable_example/data/simulated_rna.bam
+samtools quickcheck examples/runnable_example/data/simulated_rna_isoforms.bam
 ```
 
 The generators are deterministic and reproduce the committed fixtures.
