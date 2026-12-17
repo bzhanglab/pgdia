@@ -1,21 +1,21 @@
 nextflow.enable.dsl=2
 
 /*
- * DIA-NN (Docker image: diann-2.0.2)
+ * DIA-NN (Docker image: 127.0.0.1/diann-2.0.2:latest)
  *
  * Your tested command:
- *   docker run diann-2.0.2 /diann-2.0.2/diann-linux -v --f <raw.d> ... --fasta <db.fa> ...
+ *   docker run 127.0.0.1/diann-2.0.2:latest /diann-2.0.2/diann-linux -v --f <raw.d> ... --fasta <db.fa> ...
  *
  * This Nextflow process:
  * - takes the raw data path from meta.raw (staged as a path input)
  * - takes the per-sample FASTA from meta.fasta (staged as a path input)
  * - writes the report, matrices, library, and per-run transition XIC parquet files
- * - runs inside the diann-2.0.2 container and calls /diann-2.0.2/diann-linux
+ * - runs inside the 127.0.0.1/diann-2.0.2:latest container and calls /diann-2.0.2/diann-linux
  */
 
 params.outdir      = params.outdir ?: "results"
-params.diann_image = params.diann_image ?: "diann-2.0.2"
-params.diann_tar_tag = params.diann_tar_tag ?: "diann-2.0.2"        // tag used if loading tar
+params.diann_image = params.diann_image ?: "127.0.0.1/diann-2.0.2:latest"
+params.diann_tar_tag = params.diann_tar_tag ?: "127.0.0.1/diann-2.0.2:latest"        // tag used if loading tar
 params.diann_bin   = params.diann_bin   ?: "/diann-2.0.2/diann-linux"
 params.diann_cpus  = params.diann_cpus  ?: 22
 

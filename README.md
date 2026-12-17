@@ -74,9 +74,9 @@ For the RNA variant branch:
 
 ### Build the DIA-NN Docker image locally
 
-PG-DIA uses DIA-NN 2.0.2 from the [DIA-NN 2.0 release](https://github.com/vdemichev/DiaNN/releases/tag/2.0).
+PG-DIA uses [DIA-NN 2.0.2 for Linux](https://github.com/vdemichev/DiaNN/releases/download/2.0/DIA-NN-2.0.2-Academia-Linux.zip).
 Review the [DIA-NN academic license](https://github.com/vdemichev/DiaNN/releases/download/2.0/LICENSE.txt)
-before use. Build the image locally and do not redistribute it without permission.
+before use.
 
 On an x86-64 Linux machine with Docker running, use Bash, `curl`, and `unzip`
 to download the Academia Linux package and build with its bundled Dockerfile.
@@ -91,8 +91,8 @@ extracted `diann-2.0.2` directory.
   curl -fL -o diann.zip \
     https://github.com/vdemichev/DiaNN/releases/download/2.0/DIA-NN-2.0.2-Academia-Linux.zip
   unzip -q diann.zip -d context
-  docker build --build-arg DIANNV=2.0.2 -t diann-2.0.2:latest context
-  docker run --rm diann-2.0.2:latest test -x /diann-2.0.2/diann-linux
+  docker build --build-arg DIANNV=2.0.2 -t 127.0.0.1/diann-2.0.2:latest context
+  docker run --rm 127.0.0.1/diann-2.0.2:latest test -x /diann-2.0.2/diann-linux
 )
 ```
 
@@ -119,7 +119,7 @@ nextflow run bzhanglab/pgdia \
   --input samplesheet.csv \
   --outdir results \
   --genome GRCh38 \
-  --read_length 151 \
+  --read_length 150 \
   --protein_reference_db /path/to/reference_proteome.fa \
   --skip_baserecalibration
 ```
@@ -132,7 +132,7 @@ nextflow run bzhanglab/pgdia \
   --input samplesheet.csv \
   --outdir results \
   --genome GRCh38 \
-  --read_length 151 \
+  --read_length 150 \
   --protein_reference_db /path/to/reference_proteome.fa \
   --dbsnp /path/to/dbsnp.vcf.gz \
   --known_indels /path/to/known_indels.vcf.gz
@@ -191,7 +191,7 @@ If you do not want to use that bundle, provide explicit reference files with par
 - `--dbsnp`
 - `--known_indels`
 
-`--read_length` matters for STAR index generation and alignment. Set it to the actual read length of the RNA-seq data, for example `151` for 2x151 bp libraries.
+`--read_length` matters for STAR index generation and alignment. Set it to the length of each RNA-seq read, for example `150` for 2×150 bp libraries.
 
 ## Main outputs
 

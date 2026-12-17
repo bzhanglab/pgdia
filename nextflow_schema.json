@@ -455,12 +455,12 @@
                 "diann_image": {
                     "type": "string",
                     "description": "DIA-NN container image tag or local image tar file.",
-                    "default": "diann-2.0.2"
+                    "default": "127.0.0.1/diann-2.0.2:latest"
                 },
                 "diann_tar_tag": {
                     "type": "string",
                     "description": "Container image tag used after loading the DIA-NN image tar file.",
-                    "default": "diann-2.0.2:latest"
+                    "default": "127.0.0.1/diann-2.0.2:latest"
                 },
                 "diann_bin": {
                     "type": "string",

@@ -45,7 +45,7 @@ The example requires:
 - Nextflow 24.10.5 or later
 - Java 17 or later
 - Docker, with permission to run containers
-- the DIA-NN 2.0.2 Docker image ([build it locally](../../README.md#build-the-dia-nn-docker-image-locally))
+- a Docker image built from [DIA-NN 2.0.2 for Linux](https://github.com/vdemichev/DiaNN/releases/download/2.0/DIA-NN-2.0.2-Academia-Linux.zip) ([build instructions](../../README.md#build-the-dia-nn-docker-image-locally))
 
 Check the first three requirements:
 
@@ -57,13 +57,13 @@ docker version
 
 ## Step 2: configure DIA-NN
 
-The default profile expects a local Docker image named `diann-2.0.2` and the
+The default profile expects a local Docker image named `127.0.0.1/diann-2.0.2:latest` and the
 executable `/diann-2.0.2/diann-linux` inside that image. Confirm the image and
 binary:
 
 ```bash
-docker image inspect diann-2.0.2 >/dev/null
-docker run --rm diann-2.0.2 /diann-2.0.2/diann-linux --help
+docker image inspect 127.0.0.1/diann-2.0.2:latest >/dev/null
+docker run --rm 127.0.0.1/diann-2.0.2:latest /diann-2.0.2/diann-linux --help
 ```
 
 If the image tag or executable differs, set both values before running:
